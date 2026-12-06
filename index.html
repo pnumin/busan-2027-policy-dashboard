@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>주요정책 예산 분석 대시보드</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" />
+  <link rel="stylesheet" href="styles.css" />
+  <!-- SheetJS (xlsx) for Excel import & export -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <!-- Apache ECharts for rich interactive visualizations -->
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+</head>
+<body>
+  <!-- Drag & Drop Overlay -->
+  <div id="dropOverlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-card">
+      <div class="drop-icon">📊</div>
+      <h2>엑셀 파일을 여기에 놓으세요</h2>
+      <p>.xlsx, .xls, .csv 형식의 정책 예산 자료를 자동으로 분석합니다.</p>
+    </div>
+  </div>
+
+  <!-- Top Header -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">BUDGET ANALYTICS</div>
+        <div>
+          <h1 class="brand-title">주요정책 예산 분석 대시보드</h1>
+          <p class="brand-meta">
+            현재 데이터: <strong id="currentFileName">부산시_2027년_달라지는_주요정책_세부.xlsx (샘플)</strong>
+            <span class="dot">·</span>
+            총 <strong id="totalRawCount">122</strong>건 (합계행 자동 제외)
+          </p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="btn btn-secondary" for="excelFileInput" title="엑셀(.xlsx, .xls, .csv) 파일 업로드">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          엑셀 불러오기
+        </label>
+        <input id="excelFileInput" type="file" accept=".xlsx,.xls,.csv" hidden />
+
+        <button id="loadSampleBtn" class="btn btn-ghost" type="button" title="기본 샘플 데이터로 복원">
+          샘플 복원
+        </button>
+
+        <button id="exportExcelBtn" class="btn btn-primary" type="button" title="현재 필터링된 조회 결과를 엑셀로 저장">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          조회결과 엑셀 저장
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Upload Dropzone Banner (Collapsible/Compact) -->
+    <section id="uploadBanner" class="upload-banner">
+      <div class="upload-banner-left">
+        <span class="upload-pill">엑셀 입력 지원</span>
+        <span class="upload-hint">
+          <code>연번 · 투자중점 · 중점추진과제 · 주요사업명 · 구분 · 2026년 당초(억 원) · 2027년 예산안(억 원) · 증감액(억 원) · 증감률(%) · 세부내용</code>
+          형식의 엑셀 파일을 화면 아무 곳에나 드래그하거나 <strong>엑셀 불러오기</strong>로 업로드하세요.
+        </span>
+      </div>
+      <button id="dismissBannerBtn" class="btn-icon" type="button" aria-label="안내 닫기">✕</button>
+    </section>
+
+    <!-- Filter Panel -->
+    <section class="filter-panel card" aria-label="데이터 필터링">
+      <div class="filter-header">
+        <div class="filter-title-wrap">
+          <h2 class="section-title">다차원 필터링</h2>
+          <span id="activeFilterBadge" class="filter-badge">전체 조회 중</span>
+        </div>
+        <div class="filter-header-actions">
+          <button id="resetFiltersBtn" class="btn btn-ghost btn-sm" type="button">필터 초기화</button>
+        </div>
+      </div>
+
+      <div class="filter-grid">
+        <!-- 투자중점 -->
+        <div class="filter-group filter-group-wide">
+          <label class="filter-label">투자중점 <span class="label-sub">(복수 선택 가능)</span></label>
+          <div id="focusPills" class="pill-group" role="group" aria-label="투자중점 필터"></div>
+        </div>
+
+        <!-- 중점추진과제 -->
+        <div class="filter-group">
+          <label class="filter-label" for="taskSelect">중점추진과제 <span id="taskCountHint" class="label-sub"></span></label>
+          <select id="taskSelect" class="form-select">
+            <option value="ALL">전체 중점추진과제</option>
+          </select>
+        </div>
+
+        <!-- 구분 -->
+        <div class="filter-group">
+          <label class="filter-label">구분 <span class="label-sub">(복수 선택 가능)</span></label>
+          <div id="typePills" class="pill-group" role="group" aria-label="구분 필터"></div>
+        </div>
+
+        <!-- 증감 방향 & 키워드 검색 -->
+        <div class="filter-group">
+          <label class="filter-label" for="changeDirSelect">예산 증감 방향</label>
+          <select id="changeDirSelect" class="form-select">
+            <option value="ALL">전체 (증액·감액·동결)</option>
+            <option value="UP">증액 사업 (+)</option>
+            <option value="DOWN">감액 사업 (-)</option>
+            <option value="FLAT">변동 없음 (0)</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <label class="filter-label" for="searchInput">키워드 검색</label>
+          <div class="search-wrap">
+            <input id="searchInput" class="form-input" type="search" placeholder="사업명, 세부내용, 과제명 검색..." />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid" aria-label="핵심 요약 지표">
+      <article class="kpi-card">
+        <div class="kpi-label">조회 사업 건수</div>
+        <div class="kpi-value" id="kpiCount">0건</div>
+        <div class="kpi-sub" id="kpiCountSub">전체 대비 100%</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">2026년 당초 합계</div>
+        <div class="kpi-value" id="kpi2026">0억</div>
+        <div class="kpi-sub" id="kpi2026Sub">평균 0억 원/건</div>
+      </article>
+      <article class="kpi-card kpi-highlight">
+        <div class="kpi-label">2027년 예산안 합계</div>
+        <div class="kpi-value" id="kpi2027">0억</div>
+        <div class="kpi-sub" id="kpi2027Sub">평균 0억 원/건</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">순증감액 · 증감률</div>
+        <div class="kpi-value" id="kpiDiff">+0억</div>
+        <div class="kpi-sub" id="kpiRate">전년 대비 0.0%</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">신규 사업</div>
+        <div class="kpi-value" id="kpiNew">0건</div>
+        <div class="kpi-sub" id="kpiNewBudget">2027년 0억 원</div>
+      </article>
+      <article class="kpi-card">
+        <div class="kpi-label">확대 사업</div>
+        <div class="kpi-value" id="kpiExpand">0건</div>
+        <div class="kpi-sub" id="kpiExpandDiff">증액 +0억 원</div>
+      </article>
+    </section>
+
+    <!-- Visualizations Section -->
+    <section class="charts-section" aria-label="시각화 분석">
+      <div class="section-bar">
+        <div>
+          <h2 class="section-title">예산·정책 다각도 시각화</h2>
+          <p class="section-desc">모든 차트는 상단 필터 조건에 따라 실시간으로 재계산됩니다. 차트 요소를 클릭하면 해당 항목으로 빠르게 필터링할 수 있습니다.</p>
+        </div>
+      </div>
+
+      <div class="charts-grid">
+        <!-- Chart 1: 투자중점별 2026 vs 2027 비교 & 증감액 -->
+        <article class="card chart-card chart-span-7">
+          <div class="chart-header">
+            <div>
+              <h3>투자중점별 2026년 당초 vs 2027년 예산안 비교</h3>
+              <p>막대: 연도별 예산(억 원) · 선: 순증감액(억 원)</p>
+            </div>
+          </div>
+          <div id="chartFocusCompare" class="chart-box"></div>
+        </article>
+
+        <!-- Chart 2: 구분별 건수 및 예산 비중 (이중 도넛) -->
+        <article class="card chart-card chart-span-5">
+          <div class="chart-header">
+            <div>
+              <h3>구분별 사업 건수 및 2027년 예산 비중</h3>
+              <p>안쪽 원: 사업 건수 · 바깥쪽 원: 2027년 예산 규모</p>
+            </div>
+          </div>
+          <div id="chartTypeDonut" class="chart-box"></div>
+        </article>
+
+        <!-- Chart 3: 투자중점별 순증감액 & 증감률 -->
+        <article class="card chart-card chart-span-6">
+          <div class="chart-header">
+            <div>
+              <h3>투자중점별 순증감액 및 증감률</h3>
+              <p>전년 대비 예산 확대·축소 규모(억 원) 및 증감률(%)</p>
+            </div>
+          </div>
+          <div id="chartFocusDiff" class="chart-box"></div>
+        </article>
+
+        <!-- Chart 4: 투자중점 × 구분 교차 히트맵 -->
+        <article class="card chart-card chart-span-6">
+          <div class="chart-header">
+            <div>
+              <h3>투자중점 × 구분 교차 매트릭스 (히트맵)</h3>
+              <p>각 영역별 사업 분포 집중도 파악</p>
+            </div>
+            <div class="segmented" id="heatmapMetricToggle">
+              <button type="button" class="seg-btn active" data-metric="count">건수</button>
+              <button type="button" class="seg-btn" data-metric="b2027">2027 예산</button>
+            </div>
+          </div>
+          <div id="chartHeatmap" class="chart-box"></div>
+        </article>
+
+        <!-- Chart 5: 트리맵 (투자중점 -> 중점추진과제 -> 주요사업) -->
+        <article class="card chart-card chart-span-12">
+          <div class="chart-header">
+            <div>
+              <h3>예산 규모 계층 트리맵 (투자중점 → 중점추진과제 → 주요사업)</h3>
+              <p>사각형 면적은 2027년 예산안(억 원)에 비례합니다. 영역을 클릭해 하위 과제로 드릴다운하세요.</p>
+            </div>
+          </div>
+          <div id="chartTreemap" class="chart-box chart-box-tall"></div>
+        </article>
+
+        <!-- Chart 6: 중점추진과제별 예산 및 증감 -->
+        <article class="card chart-card chart-span-6">
+          <div class="chart-header">
+            <div>
+              <h3>중점추진과제별 2027년 예산 및 2026년 대비</h3>
+              <p>막대 클릭 시 해당 중점추진과제로 즉시 필터링됩니다</p>
+            </div>
+          </div>
+          <div id="chartTaskBar" class="chart-box chart-box-tall"></div>
+        </article>
+
+        <!-- Chart 7: TOP 10 랭킹 (탭 전환) -->
+        <article class="card chart-card chart-span-6">
+          <div class="chart-header">
+            <div>
+              <h3>주요사업 TOP 10 랭킹</h3>
+              <p>조회 조건 내 핵심 대규모·고증감 사업 순위</p>
+            </div>
+            <div class="segmented" id="topRankToggle">
+              <button type="button" class="seg-btn active" data-mode="b2027">2027 예산 TOP 10</button>
+              <button type="button" class="seg-btn" data-mode="diffUp">증액 TOP 10</button>
+              <button type="button" class="seg-btn" data-mode="diffDown">감액 사업</button>
+            </div>
+          </div>
+          <div id="chartTopRank" class="chart-box chart-box-tall"></div>
+        </article>
+
+        <!-- Chart 8: 2026 vs 2027 예산 분포 산점도 -->
+        <article class="card chart-card chart-span-12">
+          <div class="chart-header">
+            <div>
+              <h3>2026년 당초 vs 2027년 예산안 분포 (산점도)</h3>
+              <p>대각선(y=x) 위쪽은 전년 대비 증액 사업, 아래쪽은 감액 사업입니다. 점의 크기는 증감액 절대값에 비례합니다.</p>
+            </div>
+            <div class="segmented" id="scatterScaleToggle">
+              <button type="button" class="seg-btn active" data-scale="value">선형 축</button>
+              <button type="button" class="seg-btn" data-scale="log">로그 축(소액 포함)</button>
+            </div>
+          </div>
+          <div id="chartScatter" class="chart-box"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Data Table Section -->
+    <section class="card table-section" aria-label="조회 결과 상세 목록">
+      <div class="table-toolbar">
+        <div>
+          <h2 class="section-title">조회 결과 상세 목록</h2>
+          <p class="section-desc" id="tableSummaryText">총 0건의 사업이 조회되었습니다. 행을 클릭하면 세부내용을 크게 볼 수 있습니다.</p>
+        </div>
+        <div class="table-actions">
+          <label class="page-size-label">
+            표시 개수
+            <select id="pageSizeSelect" class="form-select form-select-sm">
+              <option value="15" selected>15건</option>
+              <option value="30">30건</option>
+              <option value="50">50건</option>
+              <option value="9999">전체</option>
+            </select>
+          </label>
+          <button id="exportExcelBtn2" class="btn btn-primary btn-sm" type="button">
+            엑셀 저장 (.xlsx)
+          </button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th data-sort="seq" class="sortable num">연번 <span class="sort-ind"></span></th>
+              <th data-sort="focus" class="sortable">투자중점 <span class="sort-ind"></span></th>
+              <th data-sort="task" class="sortable">중점추진과제 <span class="sort-ind"></span></th>
+              <th data-sort="name" class="sortable">주요사업명 <span class="sort-ind"></span></th>
+              <th data-sort="type" class="sortable center">구분 <span class="sort-ind"></span></th>
+              <th data-sort="b2026" class="sortable num">2026년 당초<br/><small>(억 원)</small> <span class="sort-ind"></span></th>
+              <th data-sort="b2027" class="sortable num">2027년 예산안<br/><small>(억 원)</small> <span class="sort-ind"></span></th>
+              <th data-sort="diff" class="sortable num">증감액<br/><small>(억 원)</small> <span class="sort-ind"></span></th>
+              <th data-sort="rateRaw" class="sortable num">증감률<br/><small>(%)</small> <span class="sort-ind"></span></th>
+              <th>세부내용</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+          <tfoot id="tableFoot"></tfoot>
+        </table>
+      </div>
+
+      <div class="pagination" id="pagination"></div>
+    </section>
+  </main>
+
+  <!-- Row Detail Modal -->
+  <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span id="modalTypeBadge" class="badge"></span>
+          <h3 id="modalTitle">사업명</h3>
+        </div>
+        <button id="closeModalBtn" class="btn-icon" type="button" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="sample-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
